@@ -1,0 +1,95 @@
+# ==============================================================================
+# Experimental: Static Linux/OpenWrt ARM64 (musl) binary built via Scala Native
+# ==============================================================================
+FROM alpine:3.22 AS native-builder
+
+ARG SBT_VERSION=2.1.2
+
+RUN apk add --no-cache \
+    bash \
+    ca-certificates \
+    curl \
+    tar \
+    gzip \
+    openjdk21-jdk \
+    clang \
+    compiler-rt \
+    build-base \
+    libstdc++-dev \
+    musl-dev \
+    pkgconf \
+    curl-dev \
+    curl-static \
+    libidn2-dev \
+    libidn2-static \
+    libunistring-dev \
+    libunistring-static \
+    openssl-dev \
+    openssl-libs-static \
+    zlib-dev \
+    zlib-static \
+    nghttp2-dev \
+    nghttp2-static \
+    brotli-dev \
+    brotli-static \
+    zstd-dev \
+    zstd-static \
+    libpsl-dev \
+    libpsl-static \
+    c-ares-dev
+
+RUN curl -fsSL "https://github.com/sbt/sbt/releases/download/v${SBT_VERSION}/sbt-${SBT_VERSION}.tgz" \
+      | tar -xz -C /usr/local && \
+    ln -s /usr/local/sbt/bin/sbt /usr/local/bin/sbt
+
+# Compile LLVM/C++ with clang/clang++, but link with g++ so GCC's LTO plugin handles
+# Alpine static archives (libbrotli*.a, libpsl.a) and appends transitive curl libs.
+# -Wl,--eh-frame-hdr is required with g++ -static so Scala Native's bundled libunwind
+# can locate PT_GNU_EH_FRAME unwind tables via dl_iterate_phdr.
+RUN printf '%s\n' \
+    '#!/usr/bin/env bash' \
+    'set -e' \
+    'REAL_COMPILER="/usr/bin/clang"' \
+    'if [[ "$0" == *++ ]]; then REAL_COMPILER="/usr/bin/clang++"; fi' \
+    'for arg in "$@"; do' \
+    '  case "$arg" in' \
+    '    -c|-E|-S|--version|-v) exec "$REAL_COMPILER" "$@" ;;' \
+    '  esac' \
+    'done' \
+    'FILTERED=()' \
+    'for arg in "$@"; do' \
+    '  case "$arg" in' \
+    '    -Qunused-arguments|-fuse-ld=*) ;;' \
+    '    *) FILTERED+=("$arg") ;;' \
+    '  esac' \
+    'done' \
+    'CURL_LIBS=($(pkg-config --static --libs libcurl libidn2))' \
+    'exec /usr/bin/g++ "${FILTERED[@]}" -static -Wl,--eh-frame-hdr -Wl,--start-group "${CURL_LIBS[@]}" -lbrotlicommon -lunistring -Wl,--end-group' \
+    > /usr/local/bin/sn-clang && \
+    cp /usr/local/bin/sn-clang /usr/local/bin/sn-clang++ && \
+    chmod +x /usr/local/bin/sn-clang /usr/local/bin/sn-clang++
+
+WORKDIR /workspace
+COPY build.sbt ./
+COPY project/build.properties project/plugins.sbt ./project/
+COPY src ./src
+COPY .jvm ./.jvm
+COPY .native ./.native
+
+ENV SCALANATIVE_STATIC=true
+ENV SCALANATIVE_CLANG=/usr/local/bin/sn-clang
+ENV SCALANATIVE_CLANGPP=/usr/local/bin/sn-clang++
+ENV JAVA_OPTS="-Xms256m -Xmx1536m"
+
+RUN sbt "appNative/test; appNative/nativeLink" && \
+    BIN_PATH="$(find target/out/native0.5 -type f -name 'instastorysaver' -perm -111 2>/dev/null | head -n 1)" && \
+    test -n "$BIN_PATH" && \
+    mkdir -p /dist && \
+    cp "$BIN_PATH" /dist/instastorysaver && \
+    strip /dist/instastorysaver && \
+    chmod +x /dist/instastorysaver && \
+    /dist/instastorysaver --help && \
+    (ldd /dist/instastorysaver 2>&1 || true)
+
+FROM scratch AS export
+COPY --from=native-builder /dist /instastorysaver-linux-musl-arm64

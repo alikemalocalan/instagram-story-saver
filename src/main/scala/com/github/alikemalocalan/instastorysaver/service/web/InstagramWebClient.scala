@@ -8,14 +8,13 @@ import com.github.alikemalocalan.instastorysaver.service.web.dto.InstagramDtos.*
 import scribe.Logger
 import ujson.Value
 
-import java.net.http.HttpRequest
 import scala.util.{Failure, Success, Try}
 
 /**
  * Low-level client for the Instagram web API (`www.instagram.com`).
  *
- * Uses the shared Java HTTP client and uPickle JSON values. The browser-style headers and cookies
- * are required for a web-issued session to be accepted by Instagram.
+ * Uses the configured [[HttpGateway]] and uPickle JSON values. The browser-style headers and
+ * cookies are required for a web-issued session to be accepted by Instagram.
  */
 final class InstagramWebClient(session: InstagramSession, gateway: HttpGateway = InstagramHttpClient) {
   import InstagramWebClient.*
@@ -34,14 +33,7 @@ final class InstagramWebClient(session: InstagramSession, gateway: HttpGateway =
       Seq("doc_id" -> docId, "variables" -> ujson.write(variables))
     )
 
-    val request = jsonHeaders(gateway.requestBuilder(GraphQlUrl))
-      .setHeader("content-type", gateway.FormContentType)
-      .setHeader("x-csrftoken", csrf)
-      .setHeader("cookie", cookie)
-      .POST(HttpRequest.BodyPublishers.ofString(body))
-      .build()
-
-    val (status, responseBody) = execute(request)
+    val (status, responseBody) = postForm(GraphQlUrl, body)
     if (status < 200 || status >= 300) {
       logger.warn(s"[GRAPHQL-ERROR] $docId ($GraphQlUrl) HTTP $status: ${responseBody.take(500)}")
       throw new java.io.IOException(s"GraphQL request failed with HTTP $status: $responseBody")
@@ -108,17 +100,15 @@ final class InstagramWebClient(session: InstagramSession, gateway: HttpGateway =
         )
       )
 
-      val request = jsonHeaders(gateway.requestBuilder(ApiGraphQlUrl))
-        .setHeader("content-type", gateway.FormContentType)
-        .setHeader("referer", s"$WebBase/${user.folderName}/")
-        .setHeader("x-csrftoken", csrf)
-        .setHeader("x-fb-friendly-name", ProfilePostsFriendlyName)
-        .setHeader("x-fb-lsd", lsd)
-        .setHeader("cookie", cookie)
-        .POST(HttpRequest.BodyPublishers.ofString(body))
-        .build()
-
-      val (status, responseBody) = execute(request)
+      val (status, responseBody) = postForm(
+        ApiGraphQlUrl,
+        body,
+        extraHeaders = Seq(
+          "referer" -> s"$WebBase/${user.folderName}/",
+          "x-fb-friendly-name" -> ProfilePostsFriendlyName,
+          "x-fb-lsd" -> lsd
+        )
+      )
       if (status < 200 || status >= 300) {
         logger.warn(
           s"[GRAPHQL-ERROR] ${GraphQlContract.ProfilePosts.operation} HTTP $status for @${user.folderName}"
@@ -167,37 +157,20 @@ final class InstagramWebClient(session: InstagramSession, gateway: HttpGateway =
   /** Reads stories from the server-rendered `/stories/<user>/` page (fallback for the tray flow). */
   def fetchStoriesFromPage(user: User): List[Media] =
     Try {
-      val request = htmlHeaders(gateway.requestBuilder(s"$WebBase/stories/${user.folderName}/"))
-        .setHeader("cookie", cookie)
-        .GET()
-        .build()
-
-      val (status, html) = execute(request)
+      val (status, html) = getHtml(s"$WebBase/stories/${user.folderName}/")
       if (status < 200 || status >= 300) List.empty else parseStoriesPage(html)
     }.getOrElse(List.empty)
 
   def fetchMediaInfo(mediaId: String): Option[Media] =
     Try {
-      val request = jsonHeaders(gateway.requestBuilder(s"$WebBase/api/v1/media/$mediaId/info/"))
-        .setHeader("x-csrftoken", csrf)
-        .setHeader("cookie", cookie)
-        .GET()
-        .build()
-
-      val (status, responseBody) = execute(request)
+      val (status, responseBody) = getJson(s"$WebBase/api/v1/media/$mediaId/info/")
       if (status < 200 || status >= 300) None
       else parseMediaInfo(parseJson(responseBody, "media info response").getOrElse(ujson.Obj()))
     }.toOption.flatten
 
   def fetchReelsTray(): List[(User, List[String])] =
     Try {
-      val request = jsonHeaders(gateway.requestBuilder(s"$WebBase/api/v1/feed/reels_tray/"))
-        .setHeader("x-csrftoken", csrf)
-        .setHeader("cookie", cookie)
-        .GET()
-        .build()
-
-      val (status, responseBody) = execute(request)
+      val (status, responseBody) = getJson(s"$WebBase/api/v1/feed/reels_tray/")
       if (status < 200 || status >= 300) {
         logger.warn(s"Failed to fetch reels tray: HTTP $status")
         List.empty
@@ -214,15 +187,7 @@ final class InstagramWebClient(session: InstagramSession, gateway: HttpGateway =
    */
   def fetchFollowingPage(cursor: Option[String]): (List[User], Option[String]) = {
     val query = cursor.fold("?count=50")(value => s"?count=50&maxId=$value")
-    val request = jsonHeaders(
-      gateway.requestBuilder(s"$WebBase/api/v1/friendships/${session.userId}/following/$query")
-    )
-      .setHeader("x-csrftoken", csrf)
-      .setHeader("cookie", cookie)
-      .GET()
-      .build()
-
-    val (status, responseBody) = execute(request)
+    val (status, responseBody) = getJson(s"$WebBase/api/v1/friendships/${session.userId}/following/$query")
     if (status < 200 || status >= 300) {
       throw new java.io.IOException(s"Failed to fetch following page: HTTP $status")
     }
@@ -245,12 +210,7 @@ final class InstagramWebClient(session: InstagramSession, gateway: HttpGateway =
 
   private def fetchWebTokens(username: String): (String, String) = {
     val path = if (username.nonEmpty) s"$username/" else ""
-    val request = htmlHeaders(gateway.requestBuilder(s"$WebBase/$path"))
-      .setHeader("cookie", cookie)
-      .GET()
-      .build()
-
-    val (_, html) = execute(request)
+    val (_, html) = getHtml(s"$WebBase/$path")
     val tokens = parseWebTokens(html)
     if (tokens._1.isEmpty || tokens._2.isEmpty) {
       logger.warn(
@@ -265,35 +225,37 @@ final class InstagramWebClient(session: InstagramSession, gateway: HttpGateway =
   // HTTP plumbing
   // ---------------------------------------------------------------------------
 
-  private def execute(request: HttpRequest): (Int, String) = gateway.execute(request)
+  private def getJson(url: String): (Int, String) =
+    gateway.execute(
+      HttpCall(
+        method = "GET",
+        url = url,
+        headers = JsonHeaders ++ Seq("x-csrftoken" -> csrf, "cookie" -> cookie)
+      )
+    )
 
-  private def jsonHeaders(builder: HttpRequest.Builder): HttpRequest.Builder =
-    baseHeaders(builder)
-      .setHeader("accept", "*/*")
-      .setHeader("origin", WebBase)
-      .setHeader("referer", s"$WebBase/")
-      .setHeader("sec-fetch-dest", "empty")
-      .setHeader("sec-fetch-mode", "cors")
-      .setHeader("sec-fetch-site", "same-origin")
-      .setHeader("x-asbd-id", HttpConstants.AsbdId)
-      .setHeader("x-ig-www-claim", "0")
-      .setHeader("x-requested-with", "XMLHttpRequest")
+  private def getHtml(url: String): (Int, String) =
+    gateway.execute(
+      HttpCall(
+        method = "GET",
+        url = url,
+        headers = HtmlHeaders ++ Seq("cookie" -> cookie)
+      )
+    )
 
-  private def htmlHeaders(builder: HttpRequest.Builder): HttpRequest.Builder =
-    baseHeaders(builder)
-      .setHeader("accept", HtmlAccept)
-      .setHeader("sec-fetch-dest", "document")
-      .setHeader("sec-fetch-mode", "navigate")
-      .setHeader("sec-fetch-site", "same-origin")
-
-  private def baseHeaders(builder: HttpRequest.Builder): HttpRequest.Builder =
-    builder
-      .setHeader("accept-language", HttpConstants.AcceptLanguage)
-      .setHeader("sec-ch-ua", HttpConstants.SecChUa)
-      .setHeader("sec-ch-ua-mobile", HttpConstants.SecChUaMobile)
-      .setHeader("sec-ch-ua-platform", HttpConstants.SecChUaPlatform)
-      .setHeader("user-agent", HttpConstants.UserAgent)
-      .setHeader("x-ig-app-id", HttpConstants.AppId)
+  private def postForm(url: String, body: String, extraHeaders: Seq[(String, String)] = Nil): (Int, String) =
+    gateway.execute(
+      HttpCall(
+        method = "POST",
+        url = url,
+        headers = JsonHeaders ++ Seq(
+          "content-type" -> gateway.FormContentType,
+          "x-csrftoken" -> csrf,
+          "cookie" -> cookie
+        ) ++ extraHeaders,
+        body = Some(body)
+      )
+    )
 
   private[web] def profilePostsVariables(user: User): Value = {
     val data = ujson.Obj(
@@ -333,6 +295,34 @@ object InstagramWebClient {
   private val ProfilePostsFriendlyName = GraphQlContract.ProfilePosts.operation
   private val HtmlAccept =
     "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8"
+
+  private val BaseHeaders: Seq[(String, String)] = Seq(
+    "accept-language" -> HttpConstants.AcceptLanguage,
+    "sec-ch-ua" -> HttpConstants.SecChUa,
+    "sec-ch-ua-mobile" -> HttpConstants.SecChUaMobile,
+    "sec-ch-ua-platform" -> HttpConstants.SecChUaPlatform,
+    "user-agent" -> HttpConstants.UserAgent,
+    "x-ig-app-id" -> HttpConstants.AppId
+  )
+
+  private val JsonHeaders: Seq[(String, String)] = BaseHeaders ++ Seq(
+    "accept" -> "*/*",
+    "origin" -> WebBase,
+    "referer" -> s"$WebBase/",
+    "sec-fetch-dest" -> "empty",
+    "sec-fetch-mode" -> "cors",
+    "sec-fetch-site" -> "same-origin",
+    "x-asbd-id" -> HttpConstants.AsbdId,
+    "x-ig-www-claim" -> "0",
+    "x-requested-with" -> "XMLHttpRequest"
+  )
+
+  private val HtmlHeaders: Seq[(String, String)] = BaseHeaders ++ Seq(
+    "accept" -> HtmlAccept,
+    "sec-fetch-dest" -> "document",
+    "sec-fetch-mode" -> "navigate",
+    "sec-fetch-site" -> "same-origin"
+  )
 
   private var cachedWebTokens: Option[(String, String)] = None
 

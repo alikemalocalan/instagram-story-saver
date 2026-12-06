@@ -5,9 +5,7 @@ import com.github.alikemalocalan.instastorysaver.service.web.dto.InstagramDtos.G
 import ujson.Value
 import munit.FunSuite
 
-import java.io.InputStream
-import java.net.URI
-import java.net.http.HttpRequest
+import java.nio.file.Path
 import scala.io.Source
 
 /**
@@ -92,14 +90,11 @@ final class InstagramGraphQlSuite extends FunSuite {
     val tokensHtml = """["DTSGInitialData",[],{"token":"dt"},258],["LSD",[],{"token":"ls"},323]"""
 
     val gateway = new HttpGateway {
-      override def requestBuilder(url: String): HttpRequest.Builder =
-        HttpRequest.newBuilder(URI.create(url))
-
-      override def execute(request: HttpRequest): (Int, String) =
-        if (request.uri().toString.contains("/api/graphql")) (200, ujson.write(feedResponse))
+      override def execute(request: HttpCall): (Int, String) =
+        if (request.url.contains("/api/graphql")) (200, ujson.write(feedResponse))
         else (200, tokensHtml)
 
-      override def openDownloadStream(url: String): InputStream =
+      override def downloadToPath(url: String, targetPath: Path): Unit =
         throw new AssertionError("downloads are not part of this test")
 
       override def close(): Unit = ()
@@ -162,8 +157,8 @@ final class InstagramGraphQlSuite extends FunSuite {
 
   test("form body encoding uses x-www-form-urlencoded rules") {
     assertEquals(
-      InstagramHttpClient.formBody(Seq("a b" -> "x&y", "doc_id" -> "1")),
-      "a+b=x%26y&doc_id=1"
+      InstagramHttpClient.formBody(Seq("a b" -> "x&y", "doc_id" -> "1", "tr" -> "ış")),
+      "a+b=x%26y&doc_id=1&tr=%C4%B1%C5%9F"
     )
   }
 

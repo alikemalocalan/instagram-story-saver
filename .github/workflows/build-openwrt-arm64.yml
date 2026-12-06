@@ -1,0 +1,116 @@
+name: Build & Test OpenWrt ARM64 (Scala Native)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Optional release tag to checkout and attach the OpenWrt musl ARM64 archive to (leave blank for artifact only)'
+        required: false
+        default: ''
+      run_https_smoke:
+        description: 'Run HTTPS smoke test inside OpenWrt 24.10 rootfs with dummy session cookies'
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-test-openwrt-arm64:
+    runs-on: ubuntu-24.04-arm
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag != '' && github.event.inputs.tag || github.ref }}
+
+      - name: Build & test static musl ARM64 binary (Alpine + Scala Native)
+        run: |
+          DOCKER_BUILDKIT=1 docker build \
+            --progress=plain \
+            --file Dockerfile.alpine-arm64 \
+            --output type=local,dest=. \
+            .
+          chmod +x instastorysaver-linux-musl-arm64/instastorysaver
+          ls -lh instastorysaver-linux-musl-arm64/instastorysaver
+
+      - name: Test static binary inside OpenWrt 24.10 ARM64 container
+        env:
+          RUN_HTTPS_SMOKE: ${{ github.event.inputs.run_https_smoke }}
+        run: |
+          # openwrt/rootfs tags its OCI arch as aarch64_generic instead of arm64, so omit --platform linux/arm64.
+          docker pull openwrt/rootfs:armsr-armv8-openwrt-24.10
+          docker run --rm \
+            -e RUN_HTTPS_SMOKE \
+            -v "${PWD}/instastorysaver-linux-musl-arm64:/app:ro" \
+            openwrt/rootfs:armsr-armv8-openwrt-24.10 \
+            /bin/sh -c '
+              set -eu
+              echo "Arch: $(uname -m)"
+              cat /etc/openwrt_release
+
+              echo "--- CLI --help ---"
+              /app/instastorysaver --help | grep -q -- "--session-id"
+
+              echo "--- Static linkage check (ldd) ---"
+              LDD_OUT="$(ldd /app/instastorysaver 2>&1 || true)"
+              echo "$LDD_OUT"
+              echo "$LDD_OUT" | grep -qE "Not a valid dynamic program|statically linked"
+
+              echo "--- Ensure OpenWrt ca-bundle ---"
+              mkdir -p /var/lock /tmp/openwrt-out
+              opkg update >/dev/null
+              opkg install ca-bundle
+              test -r /etc/ssl/cert.pem
+              test -r /etc/ssl/certs/ca-certificates.crt
+
+              if [ "${RUN_HTTPS_SMOKE:-true}" = "true" ]; then
+                echo "--- OpenWrt HTTPS runtime smoke (dummy credentials) ---"
+                /app/instastorysaver \
+                  --destination-folder /tmp/openwrt-out \
+                  --session-id "12345%3Adummy" \
+                  --csrf-token dummy \
+                  --username instagram \
+                  --include-feeds true \
+                  > /tmp/openwrt-smoke.log 2>&1
+                cat /tmp/openwrt-smoke.log
+                test -f /tmp/openwrt-out/following.csv
+                if grep -qE "SSL_CACERT_BADFILE|SSL_CERTPROBLEM|PEER_FAILED_VERIFICATION|fatal signal" /tmp/openwrt-smoke.log; then
+                  echo "Unexpected TLS verification or native runtime failure in OpenWrt!"
+                  exit 1
+                fi
+
+                echo "--- Verify missing-CA hint when /etc/ssl/cert.pem is absent ---"
+                rm -f /etc/ssl/cert.pem
+                mkdir -p /tmp/openwrt-noca
+                /app/instastorysaver \
+                  --destination-folder /tmp/openwrt-noca \
+                  --session-id "12345%3Adummy" \
+                  --csrf-token dummy \
+                  --username instagram \
+                  --include-feeds true \
+                  > /tmp/openwrt-noca.log 2>&1
+                grep -q "missing /etc/ssl/cert.pem" /tmp/openwrt-noca.log
+              fi
+            '
+
+      - name: Package OpenWrt ARM64 tarball
+        run: |
+          tar -czvf instastorysaver-linux-musl-arm64.tar.gz -C instastorysaver-linux-musl-arm64 instastorysaver
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: instastorysaver-linux-musl-arm64
+          path: |
+            instastorysaver-linux-musl-arm64.tar.gz
+            instastorysaver-linux-musl-arm64/instastorysaver
+
+      - name: Attach binary to Release (if tag provided)
+        if: github.event.inputs.tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag }}
+          files: instastorysaver-linux-musl-arm64.tar.gz

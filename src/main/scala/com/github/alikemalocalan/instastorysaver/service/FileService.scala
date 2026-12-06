@@ -18,20 +18,8 @@ object FileService {
       val partPath = destinationPath.resolveSibling(s"${destinationPath.getFileName}.part")
       Option(destinationPath.getParent).foreach(Files.createDirectories(_))
 
-      val input = gateway.openDownloadStream(url)
       try {
-        Using.resources(
-          input,
-          Files.newOutputStream(
-            partPath,
-            StandardOpenOption.CREATE,
-            StandardOpenOption.WRITE,
-            StandardOpenOption.TRUNCATE_EXISTING
-          )
-        ) { (in, out) =>
-          in.transferTo(out)
-        }
-
+        gateway.downloadToPath(url, partPath)
         moveAtomically(partPath, destinationPath)
         destinationPath
       } finally {
@@ -101,8 +89,8 @@ object FileService {
       Files.createDirectories(baseDir)
     }
 
-    Try(Files.getFileStore(baseDir).getUsableSpace) match {
-      case Success(usable) if usable < MinFreeSpaceBytes =>
+    Try(PlatformFiles.usableSpace(baseDir)) match {
+      case Success(Some(usable)) if usable < MinFreeSpaceBytes =>
         logger.error(
           s"Low disk space alert on $destinationDir: only ${usable / (1024 * 1024)}MB free. Skipping download batch."
         )

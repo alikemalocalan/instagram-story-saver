@@ -1,32 +1,37 @@
 package com.github.alikemalocalan.instastorysaver.service
 
 import com.github.alikemalocalan.instastorysaver.model.{MediaType, UrlOperation}
-import com.github.alikemalocalan.instastorysaver.service.web.HttpGateway
+import com.github.alikemalocalan.instastorysaver.service.web.{HttpCall, HttpGateway}
 import munit.FunSuite
 
-import java.io.InputStream
-import java.net.http.HttpRequest
+import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 
 final class FileServiceSuite extends FunSuite {
+  private def deleteRecursively(path: Path): Unit = {
+    if (Files.isDirectory(path)) {
+      val stream = Files.list(path)
+      try stream.forEach(deleteRecursively)
+      finally stream.close()
+    }
+    Files.deleteIfExists(path)
+  }
+
   test("saveLocally does not download when the target file already exists") {
     val destination: Path = Files.createTempDirectory("instastorysaver-skip")
     val operation = UrlOperation("https://cdn.example.com/existing.jpg", "alice", MediaType.Stories)
     val target = destination.resolve(operation.fileFullPath)
     Files.createDirectories(target.getParent)
-    Files.writeString(target, "already saved")
+    Files.write(target, "already saved".getBytes(StandardCharsets.UTF_8))
 
     var downloadAttempts = 0
     val gateway = new HttpGateway {
-      override def requestBuilder(url: String): HttpRequest.Builder =
-        throw new AssertionError("requestBuilder must not be used when skipping")
-
-      override def execute(request: HttpRequest): (Int, String) =
+      override def execute(request: HttpCall): (Int, String) =
         throw new AssertionError("execute must not be used when skipping")
 
-      override def openDownloadStream(url: String): InputStream = {
+      override def downloadToPath(url: String, targetPath: Path): Unit = {
         downloadAttempts += 1
-        throw new AssertionError("openDownloadStream must not be used when skipping")
+        throw new AssertionError("downloadToPath must not be used when skipping")
       }
 
       override def close(): Unit = ()
@@ -36,9 +41,9 @@ final class FileServiceSuite extends FunSuite {
       FileService.saveLocally(List(operation), destination.toString, gateway = gateway)
 
       assertEquals(downloadAttempts, 0)
-      assertEquals(Files.readString(target), "already saved")
+      assertEquals(new String(Files.readAllBytes(target), StandardCharsets.UTF_8), "already saved")
     } finally {
-      Files.walk(destination).sorted(java.util.Comparator.reverseOrder()).forEach(Files.delete(_))
+      deleteRecursively(destination)
     }
   }
 }

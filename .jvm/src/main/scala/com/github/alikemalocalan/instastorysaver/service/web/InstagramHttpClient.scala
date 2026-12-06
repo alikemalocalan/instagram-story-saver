@@ -7,7 +7,9 @@ import java.io.{IOException, InputStream}
 import java.net.URI
 import java.net.http.{HttpClient, HttpRequest, HttpResponse}
 import java.nio.charset.StandardCharsets
+import java.nio.file.{Files, Path, StandardOpenOption}
 import java.time.Duration
+import scala.util.Using
 
 /** JDK `HttpClient` implementation of [[HttpGateway]]. */
 object InstagramHttpClient extends HttpGateway {
@@ -38,16 +40,56 @@ object InstagramHttpClient extends HttpGateway {
     "sec-fetch-site" -> "cross-site"
   )
 
-  override def requestBuilder(url: String): HttpRequest.Builder = {
-    val builder = HttpRequest.newBuilder(URI.create(url.trim)).timeout(Duration.ofSeconds(Config.httpRequestTimeoutSeconds))
-    HttpConstants.DefaultHeaders.foreach { case (key, value) => builder.setHeader(key, value) }
-    builder
+  override def execute(request: HttpCall): (Int, String) = {
+    val httpRequest = buildRequest(request)
+    checkLoginRedirect(request.url, sendWeb(httpRequest))
   }
 
-  override def execute(request: HttpRequest): (Int, String) =
-    checkLoginRedirect(request, sendWeb(request))
+  override def downloadToPath(url: String, targetPath: Path): Unit = {
+    val input = openDownloadStream(url)
+    Using.resources(
+      input,
+      Files.newOutputStream(
+        targetPath,
+        StandardOpenOption.CREATE,
+        StandardOpenOption.WRITE,
+        StandardOpenOption.TRUNCATE_EXISTING
+      )
+    ) { (in, out) =>
+      in.transferTo(out)
+    }
+  }
 
-  override def openDownloadStream(url: String): InputStream = {
+  override def close(): Unit = {
+    try webClient.close()
+    catch { case _: Throwable => () }
+    try downloadClient.close()
+    catch { case _: Throwable => () }
+  }
+
+  private def buildRequest(request: HttpCall): HttpRequest = {
+    val builder = HttpRequest
+      .newBuilder(URI.create(request.url.trim))
+      .timeout(Duration.ofSeconds(request.timeoutSeconds))
+
+    request.headers.foreach { case (key, value) => builder.setHeader(key, value) }
+
+    request.method.toUpperCase match {
+      case "POST" =>
+        builder.POST(HttpRequest.BodyPublishers.ofString(request.body.getOrElse(""), StandardCharsets.UTF_8))
+      case "GET" =>
+        builder.GET()
+      case other =>
+        val publisher = request.body
+          .map(HttpRequest.BodyPublishers.ofString(_, StandardCharsets.UTF_8))
+          .getOrElse(HttpRequest.BodyPublishers.noBody())
+        builder.method(other, publisher)
+    }
+
+    builder.build()
+  }
+
+  private def openDownloadStream(url: String): InputStream = {
     val uri = URI.create(url.trim)
     if (uri.getHost == null || (uri.getScheme != "https" && uri.getScheme != "http")) {
       throw new IllegalArgumentException(s"Invalid or malformed HTTP URL: '$url'")
@@ -73,13 +115,6 @@ object InstagramHttpClient extends HttpGateway {
     response.body()
   }
 
-  override def close(): Unit = {
-    try webClient.close()
-    catch { case _: Throwable => () }
-    try downloadClient.close()
-    catch { case _: Throwable => () }
-  }
-
   private def sendWeb(request: HttpRequest): HttpResponse[String] =
     try webClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
     catch {
@@ -88,13 +123,13 @@ object InstagramHttpClient extends HttpGateway {
         throw new IOException("HTTP request interrupted", ex)
     }
 
-  private def checkLoginRedirect(request: HttpRequest, response: HttpResponse[String]): (Int, String) = {
+  private def checkLoginRedirect(requestUrl: String, response: HttpResponse[String]): (Int, String) = {
     val status = response.statusCode()
     if (status >= 300 && status < 400) {
       response.headers().firstValue("Location").orElse("") match {
         case location if location.contains("/accounts/login/") || location.contains("login") =>
           throw new IOException(
-            s"Instagram session is expired or invalid (Redirected to login: $location). Please refresh your cookies. requestUrl=${request.uri()}"
+            s"Instagram session is expired or invalid (Redirected to login: $location). Please refresh your cookies. requestUrl=$requestUrl"
           )
         case _ => ()
       }

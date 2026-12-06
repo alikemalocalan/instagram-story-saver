@@ -89,7 +89,6 @@ jobs:
             --enable-https \
             --enable-http \
             --install-exit-handlers \
-            --initialize-at-build-time=org.slf4j,com.typesafe.config \
             -jar instastorysaver.jar \
             -o instastorysaver
 

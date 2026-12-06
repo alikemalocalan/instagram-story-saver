@@ -3,13 +3,12 @@ package com.github.alikemalocalan.instastorysaver
 import com.github.alikemalocalan.instastorysaver.service.InstaService
 import com.github.alikemalocalan.instastorysaver.service.web.{InstagramHttpClient, InstagramSession}
 import mainargs.{ParserForMethods, arg, main}
-import org.slf4j.{Logger, LoggerFactory}
+import scribe.Logger
 
-import java.io.File
 import scala.util.{Failure, Success, Try}
 
 object StorySaverCLI {
-  private val logger: Logger = LoggerFactory.getLogger(getClass)
+  private val logger: Logger = Logging.logger(getClass)
 
   private def createInstagramClient(
       username: String,
@@ -31,16 +30,17 @@ object StorySaverCLI {
       @arg(name = "csrf-token", doc = "Instagram csrftoken cookie value (required)")
       csrfToken: String,
       @arg(name = "destination-folder", doc = "Destination folder path for downloaded media")
-      destinationFolder: String = s"${sys.props.getOrElse("user.home", ".")}${File.separator}instagram-stories",
+      destinationFolder: String = Config.destinationFolder,
       @arg(name = "include-highlights", doc = "Also download profile story highlights")
-      includeHighlights: Boolean = false,
+      includeHighlights: Boolean = Config.includeHighlights,
       @arg(name = "include-feeds", doc = "Also download recent user feed posts")
-      includeFeeds: Boolean = false,
+      includeFeeds: Boolean = Config.includeFeeds,
       @arg(name = "concurrency", doc = "Deprecated: downloads are sequential; value is ignored")
-      concurrency: Int = 1,
+      concurrency: Int = Config.concurrency,
       @arg(name = "check-interval-days", doc = "Days before re-checking feeds/highlights via following.csv (default: 7)")
-      checkIntervalDays: Int = 7
+      checkIntervalDays: Int = Config.checkIntervalDays
   ): Unit = {
+    Logging.configure()
     if (concurrency != 1) {
       logger.warn("--concurrency is deprecated; downloads are sequential and this value is ignored.")
     }
@@ -82,6 +82,7 @@ object StorySaverCLI {
   }
 
   def main(args: Array[String]): Unit = {
+    Logging.configure()
     ParserForMethods(this).runOrExit(args.toIndexedSeq)
   }
 }

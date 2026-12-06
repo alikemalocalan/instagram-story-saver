@@ -1,11 +1,12 @@
 package com.github.alikemalocalan.instastorysaver.service.web
 
+import com.github.alikemalocalan.instastorysaver.Logging
 import com.github.alikemalocalan.instastorysaver.model.*
 import com.github.alikemalocalan.instastorysaver.service.HttpConstants
 import com.github.alikemalocalan.instastorysaver.service.web.InstagramJsonParser.*
 import com.github.alikemalocalan.instastorysaver.service.web.dto.InstagramDtos.*
+import scribe.Logger
 import ujson.Value
-import org.slf4j.{Logger, LoggerFactory}
 
 import java.net.http.HttpRequest
 import scala.util.{Failure, Success, Try}
@@ -69,24 +70,6 @@ final class InstagramWebClient(session: InstagramSession, gateway: HttpGateway =
   // ---------------------------------------------------------------------------
   // Endpoints
   // ---------------------------------------------------------------------------
-
-  def fetchStories(user: User): UserStories =
-    Try {
-      val variables = ujson.Obj(
-        "initial_reel_id" -> user.userId,
-        "reel_ids" -> jsonArrayOf(user.userId),
-        "first" -> 10
-      )
-
-      val response = queryGraphQL(StoryDocId, variables)
-      parseStories(response, Map(user.userId -> user.folderName)).headOption
-        .getOrElse(UserStories(user, List.empty))
-    } match {
-      case Success(stories) => stories
-      case Failure(ex) =>
-        logger.warn(s"Could not get stories for user @${user.folderName}: ${ex.getMessage}")
-        UserStories(user, List.empty)
-    }
 
   def fetchHighlights(user: User): UserHighLightStoryMedias =
     Try {
@@ -338,7 +321,7 @@ final class InstagramWebClient(session: InstagramSession, gateway: HttpGateway =
 }
 
 object InstagramWebClient {
-  private val logger: Logger = LoggerFactory.getLogger(classOf[InstagramWebClient])
+  private val logger: Logger = Logging.logger(classOf[InstagramWebClient])
 
   // Aliases keep call sites short; values live in GraphQlContract (single source of truth).
   private val WebBase = GraphQlContract.WebBase

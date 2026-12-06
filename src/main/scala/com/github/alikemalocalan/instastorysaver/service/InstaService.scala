@@ -1,8 +1,9 @@
 package com.github.alikemalocalan.instastorysaver.service
 
+import com.github.alikemalocalan.instastorysaver.{Config, Logging}
 import com.github.alikemalocalan.instastorysaver.model.*
 import com.github.alikemalocalan.instastorysaver.service.web.{InstagramSession, InstagramWebClient}
-import org.slf4j.{Logger, LoggerFactory}
+import scribe.Logger
 
 import scala.util.{Failure, Success, Try}
 
@@ -11,7 +12,7 @@ import scala.util.{Failure, Success, Try}
  * GraphQL doc ids, response parsing) live in [[InstagramWebClient]].
  */
 object InstaService {
-  private val logger: Logger = LoggerFactory.getLogger(getClass)
+  private val logger: Logger = Logging.logger(getClass)
 
   private def webClient(using session: InstagramSession): InstagramWebClient =
     new InstagramWebClient(session)
@@ -34,12 +35,12 @@ object InstaService {
       var cursor: Option[String] = None
       var hasMore = true
       var pageCount = 0
-      val maxPages = 200
+      val maxPages = Config.maxFollowingPages
 
       while (hasMore && pageCount < maxPages) {
         pageCount += 1
         if (pageCount > 1) {
-          Thread.sleep(400)
+          Thread.sleep(Config.followingPageDelayMs)
         }
 
         val (pageUsers, nextCursor) = web.fetchFollowingPage(cursor)
@@ -65,9 +66,6 @@ object InstaService {
         List.empty[User]
     }
 
-  def ensureFollowingCsvExists(destinationFolder: String)(using session: InstagramSession): Unit =
-    CsvService.loadOrCreateFollowing(destinationFolder, () => fetchFollowingUsersFromApi())
-
   private def getFeedStories(destinationFolder: String = "")(using session: InstagramSession): List[UserStories] = {
     logger.info("Fetching active stories from reels tray...")
 
@@ -81,7 +79,7 @@ object InstaService {
 
     val targetReels = if (
       destinationFolder.nonEmpty && java.nio.file.Files.exists(
-        java.nio.file.Paths.get(destinationFolder, "following.csv")
+        java.nio.file.Paths.get(destinationFolder, Config.followingCsvFileName)
       )
     ) {
       val followedUsers =
@@ -99,13 +97,13 @@ object InstaService {
 
     val userStoriesList = targetReels.flatMap { case (user, mediaIds) =>
       logger.info(s"Fetching active stories for @${user.folderName} (${mediaIds.size} in tray)...")
-      Thread.sleep(250)
+      Thread.sleep(Config.storyPageDelayMs)
       val userMedias = webClient.fetchStoriesFromPage(user)
       val finalMedias = if (userMedias.nonEmpty) {
         userMedias
       } else {
         mediaIds.flatMap { mediaId =>
-          Thread.sleep(100)
+          Thread.sleep(Config.mediaInfoDelayMs)
           webClient.fetchMediaInfo(mediaId)
         }
       }
@@ -120,7 +118,9 @@ object InstaService {
     userStoriesList
   }
 
-  def saveStories(destinationFolder: String)(using session: InstagramSession): Unit = {
+  def saveStories(
+      destinationFolder: String = Config.destinationFolder
+  )(using session: InstagramSession): Unit = {
     val activeUserStories = getFeedStories(destinationFolder)
 
     if (activeUserStories.nonEmpty) {
@@ -140,8 +140,8 @@ object InstaService {
   }
 
   def saveFeeds(
-      destinationFolder: String,
-      intervalDays: Int = 7
+      destinationFolder: String = Config.destinationFolder,
+      intervalDays: Int = Config.checkIntervalDays
   )(using session: InstagramSession): Unit = {
     logger.info(s"Checking feed posts for followed users (${intervalDays}-day interval check via CSV)...")
     val records = CsvService.loadOrCreateFollowing(destinationFolder, () => fetchFollowingUsersFromApi())
@@ -165,7 +165,7 @@ object InstaService {
     dueRecords.foreach { record =>
       processedCount += 1
       if (processedCount > 1) {
-        Thread.sleep(500)
+        Thread.sleep(Config.userDelayMs)
       }
       val user = record.toUser
       logger.info(s"[$processedCount/${dueRecords.size}] Fetching feeds for @${user.folderName}...")
@@ -190,8 +190,8 @@ object InstaService {
   }
 
   def saveUserHighLightStories(
-      destinationFolder: String,
-      intervalDays: Int = 7
+      destinationFolder: String = Config.destinationFolder,
+      intervalDays: Int = Config.checkIntervalDays
   )(using session: InstagramSession): Unit = {
     logger.info(s"Checking highlights for followed users (${intervalDays}-day interval check via CSV)...")
     val records = CsvService.loadOrCreateFollowing(destinationFolder, () => fetchFollowingUsersFromApi())
@@ -217,7 +217,7 @@ object InstaService {
     dueRecords.foreach { record =>
       processedCount += 1
       if (processedCount > 1) {
-        Thread.sleep(500)
+        Thread.sleep(Config.userDelayMs)
       }
       val user = record.toUser
       logger.info(s"[$processedCount/${dueRecords.size}] Checking highlights for @${user.folderName}...")

@@ -1,8 +1,9 @@
 package com.github.alikemalocalan.instastorysaver.service.web
 
+import com.github.alikemalocalan.instastorysaver.Logging
 import com.github.alikemalocalan.instastorysaver.model.*
 import com.github.alikemalocalan.instastorysaver.service.web.dto.InstagramDtos.*
-import org.slf4j.{Logger, LoggerFactory}
+import scribe.Logger
 import ujson.Value
 import upickle.default.{ReadWriter, read}
 
@@ -17,7 +18,7 @@ import scala.util.{Failure, Success, Try}
 object InstagramJsonParser {
   import InstagramDecoders.{given, *}
 
-  private val logger: Logger = LoggerFactory.getLogger(getClass)
+  private val logger: Logger = Logging.logger(getClass)
 
   private val ReelsMediaMarker = "{\"xdt_api__v1__feed__reels_media\":"
   private val DtsgPattern = "\"DTSGInitialData\"[^\"]*\"token\":\"([^\"]+)\"".r

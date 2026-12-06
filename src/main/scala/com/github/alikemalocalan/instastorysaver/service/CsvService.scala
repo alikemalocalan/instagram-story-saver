@@ -1,12 +1,13 @@
 package com.github.alikemalocalan.instastorysaver.service
 
+import com.github.alikemalocalan.instastorysaver.{Config, Logging}
 import com.github.alikemalocalan.instastorysaver.model.User
-import org.slf4j.{Logger, LoggerFactory}
+import scribe.Logger
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths, StandardCopyOption, StandardOpenOption}
 import java.time.format.DateTimeFormatter
-import java.time.{Instant, LocalDate, ZoneId}
+import java.time.{Instant, LocalDate, LocalDateTime, ZoneOffset}
 import scala.collection.mutable.ListBuffer
 import scala.util.{Failure, Success, Try}
 
@@ -20,23 +21,23 @@ case class FollowedUserRecord(
 }
 
 object CsvService {
-  private val logger: Logger = LoggerFactory.getLogger(getClass)
-  private val CsvFileName = "following.csv"
+  private val logger: Logger = Logging.logger(getClass)
+  private val CsvFileName = Config.followingCsvFileName
   private val Header = "username,user_id,last_feed_checked,last_highlight_checked"
 
-  private val dtFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneId.of("UTC"))
+  private val dtFormatter = DateTimeFormatter.ISO_LOCAL_DATE.withZone(ZoneOffset.UTC)
 
-  private def formatTimestamp(tsOpt: Option[Long]): String =
+  private[service] def formatTimestamp(tsOpt: Option[Long]): String =
     tsOpt.map(ts => dtFormatter.format(Instant.ofEpochMilli(ts))).getOrElse("")
 
-  private def parseTimestamp(str: String): Option[Long] =
+  private[service] def parseTimestamp(str: String): Option[Long] =
     Option(str).map(_.trim).filter(_.nonEmpty) match {
       case None => None
       case Some(s) =>
-        Try(LocalDate.parse(s, DateTimeFormatter.ISO_LOCAL_DATE).atStartOfDay(ZoneId.of("UTC")).toInstant.toEpochMilli)
+        Try(LocalDate.parse(s, DateTimeFormatter.ISO_LOCAL_DATE).atStartOfDay(ZoneOffset.UTC).toInstant.toEpochMilli)
           .orElse(Try(s.toLong))
           .orElse(Try(Instant.parse(s).toEpochMilli))
-          .orElse(Try(java.time.LocalDateTime.parse(s).atZone(ZoneId.of("UTC")).toInstant.toEpochMilli))
+          .orElse(Try(LocalDateTime.parse(s).toInstant(ZoneOffset.UTC).toEpochMilli))
           .toOption
     }
 
@@ -47,7 +48,7 @@ object CsvService {
     * initializes timestamps to 1 month ago (e.g. 2026-08-02), and creates following.csv.
     */
   def loadOrCreateFollowing(
-      destinationFolder: String,
+      destinationFolder: String = Config.destinationFolder,
       fetchFromApi: () => List[User]
   ): List[FollowedUserRecord] = synchronized {
     val path = getCsvPath(destinationFolder)
@@ -59,7 +60,7 @@ object CsvService {
       logger.info(s"ℹ️ following.csv not found at: $path. Fetching followed users from Instagram to initialize CSV...")
       val users = fetchFromApi()
       // Initialize timestamps to 1 month ago (30 days ago)
-      val oneMonthAgo = System.currentTimeMillis() - (30L * 24L * 3600L * 1000L)
+      val oneMonthAgo = System.currentTimeMillis() - (Config.initialBackfillDays.toLong * 24L * 3600L * 1000L)
       val records = users.map(u => FollowedUserRecord(u.folderName, u.userId, Some(oneMonthAgo), Some(oneMonthAgo)))
       saveToCsv(destinationFolder, records)
       logger.info(s"✅ Saved ${records.size} followed users into $path (initialized with 1-month-old timestamps).")
@@ -136,7 +137,7 @@ object CsvService {
     }
   }
 
-  def isDueForCheck(lastCheckedOpt: Option[Long], intervalDays: Int = 7): Boolean = {
+  def isDueForCheck(lastCheckedOpt: Option[Long], intervalDays: Int = Config.checkIntervalDays): Boolean = {
     val intervalMs = intervalDays.toLong * 24L * 3600L * 1000L
     lastCheckedOpt match {
       case None => true

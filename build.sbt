@@ -7,9 +7,8 @@ ThisBuild / scalaVersion := "3.9.0"
 ThisBuild / version := "1.0.0"
 
 val upickleVersion = "4.4.3"
-val configVersion = "1.4.10"
 val mainargsVersion = "0.7.8"
-val slf4jVersion = "2.0.20"
+val scribeVersion = "3.19.0"
 val munitVersion = "1.3.6"
 
 lazy val root = project
@@ -19,9 +18,8 @@ lazy val root = project
     name := "instastorysaver",
     libraryDependencies ++= Seq(
       "com.lihaoyi" %% "upickle" % upickleVersion,
-      "com.typesafe" % "config" % configVersion,
       "com.lihaoyi" %% "mainargs" % mainargsVersion,
-      "org.slf4j" % "slf4j-simple" % slf4jVersion,
+      "com.outr" %% "scribe" % scribeVersion,
       "org.scalameta" %% "munit" % munitVersion % Test
     ),
     // sbt 2's `test` behaves like testQuick; always run the full fixture suite.
@@ -51,8 +49,7 @@ lazy val root = project
         "-H:-IncludeStackTraces",
         "--enable-https",
         "--enable-http",
-        "--install-exit-handlers",
-        "--initialize-at-build-time=org.slf4j,com.typesafe.config"
+        "--install-exit-handlers"
       )
       if (isMac) {
         baseOptions ++ Seq(

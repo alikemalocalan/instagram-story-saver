@@ -1,15 +1,16 @@
 package com.github.alikemalocalan.instastorysaver.service
 
+import com.github.alikemalocalan.instastorysaver.{Config, Logging}
 import com.github.alikemalocalan.instastorysaver.model.UrlOperation
 import com.github.alikemalocalan.instastorysaver.service.web.{HttpGateway, InstagramHttpClient}
-import org.slf4j.{Logger, LoggerFactory}
+import scribe.Logger
 
 import java.nio.file.*
 import scala.annotation.tailrec
 import scala.util.*
 
 object FileService {
-  private val logger: Logger = LoggerFactory.getLogger(getClass)
+  private val logger: Logger = Logging.logger(getClass)
 
   /** Streams an HTTP response to a temporary `.part` file, then moves it atomically. */
   private def streamToFile(gateway: HttpGateway, url: String, destinationPath: Path): Try[Path] =
@@ -47,7 +48,10 @@ object FileService {
     }
 
   @tailrec
-  private def retryWithBackoff[T](attemptsLeft: Int, maxAttempts: Int = 3)(action: => Try[T]): Try[T] =
+  private def retryWithBackoff[T](
+      attemptsLeft: Int,
+      maxAttempts: Int = Config.retryCount
+  )(action: => Try[T]): Try[T] =
     action match {
       case success @ Success(_) => success
       case failure @ Failure(ex) if attemptsLeft > 1 =>
@@ -65,7 +69,7 @@ object FileService {
       gateway: HttpGateway,
       url: String,
       targetPath: Path,
-      maxRetries: Int = 3
+      maxRetries: Int = Config.retryCount
   ): Boolean =
     // The batch is already filtered; this second check also covers duplicates inside one batch.
     if (Files.exists(targetPath)) {
@@ -84,11 +88,11 @@ object FileService {
       }
     }
 
-  private val MinFreeSpaceBytes = 50L * 1024 * 1024 // 50 MB safety threshold
+  private val MinFreeSpaceBytes = Config.minFreeSpaceBytes
 
   def saveLocally(
       operations: Iterable[UrlOperation],
-      destinationDir: String,
+      destinationDir: String = Config.destinationFolder,
       gateway: HttpGateway = InstagramHttpClient
   ): Unit = {
     val baseDir = Paths.get(destinationDir)

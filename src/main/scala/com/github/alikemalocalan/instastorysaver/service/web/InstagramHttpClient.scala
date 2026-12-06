@@ -1,5 +1,6 @@
 package com.github.alikemalocalan.instastorysaver.service.web
 
+import com.github.alikemalocalan.instastorysaver.Config
 import com.github.alikemalocalan.instastorysaver.service.HttpConstants
 
 import java.io.{IOException, InputStream}
@@ -13,7 +14,7 @@ object InstagramHttpClient extends HttpGateway {
   private val webClient: HttpClient =
     HttpClient
       .newBuilder()
-      .connectTimeout(Duration.ofSeconds(15))
+      .connectTimeout(Duration.ofSeconds(Config.httpConnectTimeoutSeconds))
       .followRedirects(HttpClient.Redirect.NEVER)
       .build()
 
@@ -21,7 +22,7 @@ object InstagramHttpClient extends HttpGateway {
   private val downloadClient: HttpClient =
     HttpClient
       .newBuilder()
-      .connectTimeout(Duration.ofSeconds(15))
+      .connectTimeout(Duration.ofSeconds(Config.httpConnectTimeoutSeconds))
       .followRedirects(HttpClient.Redirect.ALWAYS)
       .build()
 
@@ -38,7 +39,7 @@ object InstagramHttpClient extends HttpGateway {
   )
 
   override def requestBuilder(url: String): HttpRequest.Builder = {
-    val builder = HttpRequest.newBuilder(URI.create(url.trim)).timeout(Duration.ofSeconds(30))
+    val builder = HttpRequest.newBuilder(URI.create(url.trim)).timeout(Duration.ofSeconds(Config.httpRequestTimeoutSeconds))
     HttpConstants.DefaultHeaders.foreach { case (key, value) => builder.setHeader(key, value) }
     builder
   }
@@ -52,7 +53,7 @@ object InstagramHttpClient extends HttpGateway {
       throw new IllegalArgumentException(s"Invalid or malformed HTTP URL: '$url'")
     }
 
-    val builder = HttpRequest.newBuilder(uri).timeout(Duration.ofMinutes(5)).GET()
+    val builder = HttpRequest.newBuilder(uri).timeout(Duration.ofMinutes(Config.httpDownloadTimeoutMinutes)).GET()
     DownloadHeaders.foreach { case (key, value) => builder.setHeader(key, value) }
 
     val response =

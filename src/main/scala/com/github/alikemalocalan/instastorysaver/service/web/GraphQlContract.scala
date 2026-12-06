@@ -72,14 +72,4 @@ object GraphQlContract {
     responsePaths = Seq("data.users", "data.next_max_id"),
     parser = "InstagramJsonParser.parseFollowingPage"
   )
-
-  val all: Seq[Endpoint] =
-    Seq(Stories, Highlights, ProfilePosts, ReelsTray, MediaInfo, Following)
-
-  /** Human/AI readable map used in logs and documentation. */
-  def describe: String =
-    all.map { endpoint =>
-      s"- ${endpoint.name}: docId=${endpoint.docId} operation=${endpoint.operation} " +
-        s"paths=${endpoint.responsePaths.mkString(",")} parser=${endpoint.parser}"
-    }.mkString("\n")
 }

@@ -148,3 +148,13 @@ jobs:
         with:
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
           files: instastorysaver-linux-arm64.zip
+
+  build-scala-native-linux-arm64:
+    name: Build OpenWrt ARM64 (Scala Native)
+    needs: [build-and-release-jar]
+    uses: ./.github/workflows/build-openwrt-arm64.yml
+    with:
+      tag: ${{ (startsWith(github.ref, 'refs/tags/') && github.ref_name) || github.event.inputs.tag || '' }}
+      run_https_smoke: true
+    permissions:
+      contents: write

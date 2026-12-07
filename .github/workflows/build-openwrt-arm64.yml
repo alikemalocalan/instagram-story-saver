@@ -12,6 +12,18 @@ on:
         type: boolean
         required: false
         default: true
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Optional release tag to checkout and attach the OpenWrt musl ARM64 archive to (leave blank for artifact only)'
+        required: false
+        type: string
+        default: ''
+      run_https_smoke:
+        description: 'Run HTTPS smoke test inside OpenWrt 24.10 rootfs with dummy session cookies'
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -24,7 +36,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.inputs.tag != '' && github.event.inputs.tag || github.ref }}
+          ref: ${{ inputs.tag != '' && inputs.tag || github.ref }}
 
       - name: Build & test static musl ARM64 binary (Alpine + Scala Native)
         run: |
@@ -38,7 +50,7 @@ jobs:
 
       - name: Test static binary inside OpenWrt 24.10 ARM64 container
         env:
-          RUN_HTTPS_SMOKE: ${{ github.event.inputs.run_https_smoke }}
+          RUN_HTTPS_SMOKE: ${{ inputs.run_https_smoke }}
         run: |
           # openwrt/rootfs tags its OCI arch as aarch64_generic instead of arm64, so omit --platform linux/arm64.
           docker pull openwrt/rootfs:armsr-armv8-openwrt-24.10
@@ -96,9 +108,12 @@ jobs:
               fi
             '
 
-      - name: Package OpenWrt ARM64 tarball
+      - name: Package OpenWrt ARM64 archives
         run: |
           tar -czvf instastorysaver-linux-musl-arm64.tar.gz -C instastorysaver-linux-musl-arm64 instastorysaver
+          zip -j instastorysaver-linux-musl-arm64.zip instastorysaver-linux-musl-arm64/instastorysaver
+          mkdir -p dist
+          cp instastorysaver-linux-musl-arm64/instastorysaver dist/instastorysaver-linux-musl-arm64
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
@@ -106,11 +121,15 @@ jobs:
           name: instastorysaver-linux-musl-arm64
           path: |
             instastorysaver-linux-musl-arm64.tar.gz
-            instastorysaver-linux-musl-arm64/instastorysaver
+            instastorysaver-linux-musl-arm64.zip
+            dist/instastorysaver-linux-musl-arm64
 
       - name: Attach binary to Release (if tag provided)
-        if: github.event.inputs.tag != ''
+        if: inputs.tag != ''
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event.inputs.tag }}
-          files: instastorysaver-linux-musl-arm64.tar.gz
+          tag_name: ${{ inputs.tag }}
+          files: |
+            instastorysaver-linux-musl-arm64.tar.gz
+            instastorysaver-linux-musl-arm64.zip
+            dist/instastorysaver-linux-musl-arm64

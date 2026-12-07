@@ -11,8 +11,8 @@ ThisBuild / version := "1.0.0"
 val upickleVersion = "4.4.3"
 val mainargsVersion = "0.7.8"
 val scribeVersion = "3.19.0"
-val sttpVersion = "4.1.4"
-val scalaJavaTimeVersion = "2.7.0"
+val sttpVersion = "4.1.5"
+val scalaJavaTimeVersion = "2.11.0"
 val munitVersion = "1.3.6"
 
 lazy val root = project

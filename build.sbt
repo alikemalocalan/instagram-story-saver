@@ -10,7 +10,7 @@ ThisBuild / version := "1.0.0"
 
 val upickleVersion = "4.4.3"
 val mainargsVersion = "0.7.8"
-val scribeVersion = "3.19.0"
+val scribeVersion = "3.19.1"
 val sttpVersion = "4.1.5"
 val scalaJavaTimeVersion = "2.11.0"
 val munitVersion = "1.3.6"
@@ -82,25 +82,20 @@ lazy val app = crossProject(JVMPlatform, NativePlatform)
       }
     },
 
+    // JVM already provides java.time; drop scribe/perfolation's redundant tzdb shim (~1.9 MB).
+    excludeDependencies += ExclusionRule("io.github.cquiroz"),
+
     // --------------------------------------------------------------------------
-    // Assembly Fat JAR Merge Strategies
+    // Assembly Fat JAR Settings
     // --------------------------------------------------------------------------
     assembly / assemblyJarName := s"${name.value}.jar",
-    assembly / mainClass := Some("com.github.alikemalocalan.instastorysaver.StorySaverCLI"),
     assembly / assemblyMergeStrategy := {
-      case PathList("META-INF", "services", _*)                                                => MergeStrategy.concat
-      case PathList("META-INF", "versions", _*)                                                => MergeStrategy.first
-      case PathList("META-INF", "maven", _*)                                                   => MergeStrategy.discard
-      case PathList("META-INF", "proguard", _*)                                                => MergeStrategy.discard
-      case PathList("META-INF", "MANIFEST.MF" | "INDEX.LIST" | "DEPENDENCIES" | "NOTICE" | "NOTICE.txt" | "LICENSE" | "LICENSE.txt") => MergeStrategy.discard
-      case PathList("META-INF", p @ _*) if p.exists(_.toLowerCase.contains("notice")) || p.exists(_.toLowerCase.contains("license")) => MergeStrategy.discard
-      case PathList("module-info.class")                                                       => MergeStrategy.discard
-      case path if path.endsWith(".SF") || path.endsWith(".DSA") || path.endsWith(".RSA")      => MergeStrategy.discard
-      case path if path.endsWith(".md") || path.endsWith(".markdown") || path.endsWith(".txt") => MergeStrategy.discard
-      case path if path.toLowerCase.contains("license") || path.toLowerCase.contains("notice") => MergeStrategy.discard
-      // Scala 3 TASTy metadata is compile-time only; not needed at runtime or in native-image.
-      case path if path.endsWith(".tasty")                                                     => MergeStrategy.discard
-      case other => MergeStrategy.defaultMergeStrategy(other)
+      case PathList("META-INF", "services", _*)                                 => MergeStrategy.concat
+      case PathList("META-INF", _*)                                             => MergeStrategy.discard
+      case "module-info.class" | "utf8.json"                                    => MergeStrategy.discard
+      case p if p.endsWith(".tasty") || p.endsWith(".md") || p.endsWith(".txt") => MergeStrategy.discard
+      case p if p.startsWith("acyclic/")                                        => MergeStrategy.discard
+      case other                                                                => MergeStrategy.defaultMergeStrategy(other)
     }
   )
   .nativeSettings(
